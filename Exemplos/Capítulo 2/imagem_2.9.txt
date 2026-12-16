@@ -1,0 +1,21 @@
+`timescale 1ns / 1ps
+
+module red_pitaya_trigger (
+    input  wire         clk_i,
+    input  wire [13:0] adc_in_i, // Fio que espia a IN1
+    output reg          dpo1_o,
+    output reg          dpo2_o
+);
+
+    always @(posedge clk_i) begin
+        // 1 Compara o valor real com 0.5V (4095 = 8191/2)
+        if ($signed(adc_in_i) > 14'sd4095) begin
+            dpo1_o <= 1'b1; // Liga DPO1
+            dpo2_o <= 1'b1; // Liga DPO2
+        end else begin
+            dpo1_o <= 1'b0; // Desliga DPO1
+            dpo2_o <= 1'b0; // Desliga DPO2
+        end
+    end
+
+endmodule

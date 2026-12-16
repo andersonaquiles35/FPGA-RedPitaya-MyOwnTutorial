@@ -1,0 +1,27 @@
+`timescale 1ns / 1ps
+
+module red_pitaya_trigger (
+    input  wire         clk_i,
+    input  wire [13:0] adc_in1_i,  // Le a entrada fisica IN1
+    input  wire [13:0] adc_in2_i,  // Le a entrada fisica IN2
+    output reg  [13:0] dac_out_o   // Manda para a saida fisica OUT1
+);
+
+    // Registrador de 28 bits para aguentar o resultado da multiplicacao
+    reg signed [27:0] multiplicacao;
+
+    // Registrador intermediario para guardar a decisao do circuito
+    reg signed [13:0] sinal_truncado;
+
+    always @(posedge clk_i) begin
+        // 1. Multiplica os dois sinais com sinal (Formato complemento de 2)
+        multiplicacao <= $signed(adc_in1_i) * $signed(adc_in2_i);
+
+        // 2. Truncamos o sinal para voltar para 14 bits
+        // Pegamos do bit 26 ao 13 para manter o bit de sinal e a escala correta
+        sinal_truncado <= multiplicacao[26:13];
+
+        // 3. Adequacao para o chip fisico do DAC (A inversao de bits obrigatoria)
+        dac_out_o <= {sinal_truncado[13], ~sinal_truncado[12:0]};
+    end
+endmodule

@@ -1,0 +1,22 @@
+`else
+sys_bus_stub sys_bus_stub_6 (sys[6]);
+`endif
+red_pitaya_trigger i_meu_trigger (
+    .clk_i      (adc_clk),
+    .adc_in_i   (adc_dat[0]),
+    .dpol_o     (sinal_dpo1),
+    .dpo2_o     (sinal_dpo2),
+
+    // Conexões nativas com o barramento do sistema no índice 7 (Endereço base: 0x40700000)
+    .sys_clk_i  (adc_clk),
+    .sys_rstn_i (adc_rstn),
+    .sys_addr_i (sys[7].addr),
+    .sys_wdata_i(sys[7].wdata),
+    .sys_wen_i  (sys[7].wen),
+    .sys_ren_i  (sys[7].ren),
+    .sys_rdata_o(sys[7].rdata),
+    .sys_err_o  (sys[7].err),
+    .sys_ack_o  (sys[7].ack)
+);
+`else
+IOBUF i_iobuf (.O(trig_ext), .IO(exp_p_io[0]), .I(1'b0), .T(1'b1) );

@@ -1,0 +1,39 @@
+`timescale 1ns / 1ps
+
+module red_pitaya_trigger (
+    input  wire         clk_i,
+    input  wire [13:0] adc_in_i,
+    output reg          dpo1_o,
+    output reg          dpo2_o,
+
+    // Linhas do barramento do sistema para falar com o Python
+    input  wire         sys_clk_i,
+    input  wire         sys_rstn_i,
+    input  wire [31:0] sys_addr_i,
+    input  wire [31:0] sys_wdata_i,
+    input  wire         sys_wen_i,
+    input  wire         sys_ren_i,
+    output reg  [31:0] sys_rdata_o,
+    output reg          sys_err_o,
+    output reg          sys_ack_o
+);
+
+    reg [13:0] adc_atual;
+
+    always @(posedge clk_i) begin
+        adc_atual <= adc_in_i; // Salva continuamente apenas o último valor lido pelo ADC
+    end
+
+    // 1. Registrador do Limite
+    reg signed [13:0] threshold = 14'sd4095;
+
+    // 2. Comparação do Trigger
+    always @(posedge clk_i) begin
+        if ($signed(adc_in_i) > threshold) begin
+            dpo1_o <= 1'b1;      dpo2_o <= 1'b1;
+        end else begin
+            dpo1_o <= 1'b0;      dpo2_o <= 1'b0;
+        end
+    end
+
+endmodule

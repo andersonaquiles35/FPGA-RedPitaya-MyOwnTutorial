@@ -1,0 +1,153 @@
+`timescale 1ns / 1ps
+
+// ============================================================================
+// Módulo: red_pitaya_lockin
+// Descrição: Implementa a lógica em hardware de um Lock-in Amplifier. 
+// Multiplica o sinal do laser (IN2) por uma onda quadrada de referência (IN1) 
+// e integra o resultado para extrair sinais encobertos por ruído.
+// ============================================================================
+module red_pitaya_lockin (
+    // Sinais básicos de relógio e entradas analógicas (ADC)
+    input  wire               clk_i,       // Clock principal do sistema (geralmente 125 MHz)
+    input  wire signed [13:0] adc_in1_i,   // Sinal de entrada 1 (Trigger/Referência do AOM)
+    input  wire signed [13:0] adc_in2_i,   // Sinal de entrada 2 (Sinal do Laser Fraco)
+    
+    // ---> NOVA PORTA DE SAÍDA PARA O MUNDO REAL <---
+    output reg  signed [13:0] dac_out1_o,  // Saída roteada para o DAC (OUT1 físico)
+    
+    // Barramento de memória (Comunicação com o processador/Python via BRAM)
+    input  wire [19:0]        sys_addr_i,  // Endereço de memória requisitado
+    input  wire [31:0]        sys_wdata_i, // Dados para escrita (vindos do Python)
+    input  wire               sys_wen_i,   // Sinal de habilitação de escrita (Write Enable)
+    input  wire               sys_ren_i,   // Sinal de habilitação de leitura (Read Enable)
+    output reg  [31:0]        sys_rdata_o, // Dados para leitura (enviados para o Python)
+    output wire               sys_err_o,   // Sinalizador de erro no barramento (sempre 0 aqui)
+    output reg                sys_ack_o    // Sinalizador de confirmação da transação (Acknowledge)
+);
+
+    // ========================================================================
+    // Registradores Internos
+    // ========================================================================
+    
+    // Armazenam os valores atuais do ADC para processamento síncrono
+    reg signed [13:0] adc1_atual;
+    reg signed [13:0] adc2_atual;
+    
+    // Variáveis de controle de integração
+    reg [31:0]        ciclos_alvo = 32'd100;         // Quantidade de ciclos para integrar (definido pelo Python)
+    reg signed [13:0] limiar_trigger = 14'sd0;       // Ponto de disparo (zero cruzado da onda quadrada)
+    reg [31:0]        ciclos_conta = 32'd0;          // Contador atual de ciclos completos
+    
+    // Variáveis de matemática (64-bits para evitar overflow durante a integração)
+    reg signed [63:0] acumulador = 64'sd0;           // Acumula a soma/subtração contínua em tempo real
+    reg signed [63:0] resultado_final = 64'sd0;      // Guarda o valor final da integração ao atingir 'ciclos_alvo'
+
+    // ========================================================================
+    // Definição da Máquina de Estados (FSM)
+    // ========================================================================
+    reg [2:0] state = 3'd0;
+    localparam S_SYNC_NEG   = 3'd0; // Estado: Aguardando o trigger ficar negativo
+    localparam S_SYNC_POS   = 3'd1; // Estado: Aguardando o trigger ficar positivo (borda de subida)
+    localparam S_SOMANDO    = 3'd2; // Estado: Ciclo positivo (soma o sinal)
+    localparam S_SUBTRAINDO = 3'd3; // Estado: Ciclo negativo (subtrai o sinal)
+
+    assign sys_err_o = 1'b0; // Sem tratamento de erros de barramento neste módulo
+
+    // ========================================================================
+    // Bloco de Comunicação com a Memória (Python <-> FPGA)
+    // ========================================================================
+    always @(posedge clk_i) begin
+        // Confirma a transação sempre que houver um pedido de leitura ou escrita
+        sys_ack_o <= sys_wen_i | sys_ren_i;
+
+        // ESCRITA: Python envia configurações para o FPGA
+        if (sys_wen_i) begin
+            // Se escrever no endereço base + 0x01000, atualiza o alvo de ciclos
+            if (sys_addr_i[19:0] == 20'h01000) ciclos_alvo <= sys_wdata_i;
+        end
+
+        // LEITURA: Python solicita os resultados calculados
+        if (sys_ren_i) begin
+            case (sys_addr_i[19:0])
+                // O resultado final tem 64 bits, mas o barramento tem apenas 32 bits.
+                // Portanto, dividimos a leitura em duas partes (baixa e alta).
+                20'h03000: sys_rdata_o <= resultado_final[31:0];  // Lê os 32 bits menos significativos
+                20'h04000: sys_rdata_o <= resultado_final[63:32]; // Lê os 32 bits mais significativos
+                default:   sys_rdata_o <= 32'd0;                  // Retorna 0 para endereços não mapeados
+            endcase
+        end
+    end
+
+    // ========================================================================
+    // Máquina de Estados Principal e Processamento de Sinal
+    // ========================================================================
+    always @(posedge clk_i) begin
+        // Atualiza as leituras físicas do ADC a cada ciclo de clock
+        adc1_atual <= adc_in1_i;
+        adc2_atual <= adc_in2_i;
+
+        case (state)
+            // ----------------------------------------------------------------
+            // S_SYNC_NEG: Sincronização inicial (espera a onda descer)
+            // ----------------------------------------------------------------
+            S_SYNC_NEG: begin
+                dac_out1_o <= 14'sd0; // Fora da contagem útil, a saída analógica OUT1 fica zerada (0V)
+                
+                // Se o sinal de trigger cruzou o zero para baixo, vai para o próximo estado
+                if (adc1_atual <= limiar_trigger) state <= S_SYNC_POS;
+            end
+            
+            // ----------------------------------------------------------------
+            // S_SYNC_POS: Sincronização pré-soma (espera a onda subir)
+            // ----------------------------------------------------------------
+            S_SYNC_POS: begin
+                dac_out1_o <= 14'sd0; // Saída OUT1 continua zerada
+                
+                // Se ocorreu a borda de subida do trigger:
+                if (adc1_atual > limiar_trigger) begin
+                    acumulador   <= 64'sd0;      // Zera o acumulador para iniciar uma nova medição limpa
+                    ciclos_conta <= 32'd0;       // Zera a contagem de ciclos
+                    state        <= S_SOMANDO;   // Inicia a integração
+                end
+            end
+            
+            // ----------------------------------------------------------------
+            // S_SOMANDO: Meio ciclo positivo do Lock-in
+            // ----------------------------------------------------------------
+            S_SOMANDO: begin
+                // Fase positiva: acumula o valor do Laser
+                acumulador <= acumulador + adc2_atual;
+                
+                // MULTIPLICA POR +1 E JOGA NA SAÍDA OUT1 PARA MONITORAMENTO
+                dac_out1_o <= adc2_atual;  
+                
+                // Quando o trigger cair abaixo de zero, muda para a fase de subtração
+                if (adc1_atual <= limiar_trigger) state <= S_SUBTRAINDO;
+            end
+            
+            // ----------------------------------------------------------------
+            // S_SUBTRAINDO: Meio ciclo negativo do Lock-in
+            // ----------------------------------------------------------------
+            S_SUBTRAINDO: begin
+                // Fase negativa: subtrai o valor do Laser (equivalente a multiplicar por -1)
+                acumulador <= acumulador - adc2_atual;
+                
+                // MULTIPLICA POR -1 (INVERTE) E JOGA NA SAÍDA OUT1 PARA MONITORAMENTO
+                dac_out1_o <= -adc2_atual; 
+                
+                // Quando o trigger voltar a ficar positivo, um ciclo completo terminou
+                if (adc1_atual > limiar_trigger) begin
+                    
+                    // Verifica se atingimos a quantidade de ciclos desejada pelo Python
+                    if (ciclos_conta + 1 >= ciclos_alvo) begin
+                        resultado_final <= acumulador; // Salva o total integrado no registro visível pelo Python
+                        state           <= S_SYNC_NEG; // Retorna ao repouso e espera nova sincronização
+                    end else begin
+                        ciclos_conta <= ciclos_conta + 1; // Incrementa o contador de ciclos
+                        state        <= S_SOMANDO;        // Reinicia a fase positiva
+                    end
+                end
+            end
+        endcase
+    end
+endmodule

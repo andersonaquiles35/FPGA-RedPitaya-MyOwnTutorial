@@ -1,0 +1,31 @@
+import os, mmap, struct, time
+# Abre acesso à memória (slot sys[7] = 0x40700000)
+f = os.open("/dev/mem", os.O_RDWR | os.O_SYNC)
+# Mapeia 8192 bytes (o suficiente para ler o threshold e o potencial)
+mem = mmap.mmap(f, 8192, mmap.MAP_SHARED, mmap.PROT_READ, offset=0x40700000)
+try:
+    while True:
+        # Lê o Potencial atual (Offset 0)
+        # Python manda sys_ren_i = 1 e sys_addr_i = 0.
+        # No FPGA: O bit 12 de 0 é [0]. A lógica (!0) vira [1] (Verdadeiro).
+        # O FPGA entra no "if" e devolve o Potencial.
+        pot_bruto = struct.unpack('i', mem[0:4])[0]
+        pot_volts = pot_bruto / 8192.0
+
+        # Lê o Threshold gravado (Offset 4096=2^12)
+        # Python manda sys_ren_i = 1 e sys_addr_i = 4096.
+        # No FPGA: O bit 12 de 4096 é [1]. A lógica (!1) vira [0] (Falso).
+        # O FPGA pula o "if", cai no "else", e devolve o Threshold.
+        thr_bruto = struct.unpack('i', mem[4096:4100])[0]
+        thr_volts = thr_bruto / 8192.0
+
+        # Se fossemos gravar no bit 13, usariamos [8192:8196] acima e automaticamente !sys_addr_i[12] viraria 1 no vivado quando o python
+        # chegasse nessa linha. OBS: 8192=2^13
+        print(f"Potencial Atual : {pot_volts:+.4f} V | Threshold Salvo : {thr_volts:+.4f} V", end="\r")
+        time.sleep(0.5)
+except KeyboardInterrupt:
+    print("\n\nLeitura encerrada pelo usuário.")
+finally:
+    # Fecha as conexões de forma segura
+    mem.close()
+    os.close(f)

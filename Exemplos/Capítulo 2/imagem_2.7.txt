@@ -1,0 +1,19 @@
+// saturation
+assign dac_a = (^dac_a_sum[15-1:15-2]) ? {dac_a_sum[15-1], {13{~dac_a_sum[15-1]}}} : dac_a_sum[14-1:0];
+assign dac_b = (^dac_b_sum[15-1:15-2]) ? {dac_b_sum[15-1], {13{~dac_b_sum[15-1]}}} : dac_b_sum[14-1:0];
+
+wire sinal_dpo1;
+wire sinal_dpo2;
+
+red_pitaya_trigger i_monitor_out1 (
+    .clk_i      (dac_clk_1x),
+    .adc_in_i   (adc_dat[0]),
+    .dpo1_o     (sinal_dpo1),
+    .dpo2_o     (sinal_dpo2)
+);
+
+always @(posedge dac_clk_1x)
+begin
+    dac_dat_a <= digital_loop[1] ? {adc_dat[0][ADW-1], ~adc_dat[0][ADW-2 -: 13]} : {dac_a[14-1], ~dac_a[14-2:0]};
+    dac_dat_b <= digital_loop[1] ? {adc_dat[1][ADW-1], ~adc_dat[1][ADW-2 -: 13]} : {dac_b[14-1], ~dac_b[14-2:0]};
+end

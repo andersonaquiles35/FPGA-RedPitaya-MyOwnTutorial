@@ -1,0 +1,119 @@
+import mmap
+import os
+import struct
+import sys
+
+def parse_sequence(filename):
+    timeline = {}
+
+    with open(filename, 'r') as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith('#'): continue
+
+            parts = line.split()
+            if len(parts) >= 3:
+                time_us = float(parts[0])
+                state = int(parts[1])
+                pin = int(parts[2])
+
+                if time_us not in timeline:
+                    timeline[time_us] = []
+                timeline[time_us].append((pin, state))
+
+    sorted_times = sorted(timeline.keys())
+    if not sorted_times:
+        return []
+
+    if sorted_times[0] > 0.0:
+        sorted_times.insert(0, 0.0)
+        timeline[0.0] = []
+
+    instructions = []
+    current_state = 0
+
+    for i in range(len(sorted_times)):
+        t_curr = sorted_times[i]
+        print(timeline)
+#        for pin, st in timeline.get(t_curr, []):
+        for pin, st in timeline[t_curr]:
+            if st == 1:
+                current_state |= (1 << pin)
+            else:
+                current_state &= ~(1 << pin)
+
+        if i + 1 < len(sorted_times):
+            t_next = sorted_times[i+1]
+            duration_us = t_next - t_curr
+        else:
+            duration_us = 1.0
+
+        ticks = int(duration_us * 125.0)
+        if ticks <= 0:
+            ticks = 1
+
+        while ticks > 0:
+            if ticks > 0xFFFFFF:
+                instructions.append((0xFFFFFF, current_state))
+                ticks -= 0xFFFFFF
+            else:
+                instructions.append((ticks, current_state))
+                ticks = 0
+
+    return instructions
+
+def write_to_fpga(instructions, ramp_time_ms=0.0):
+    MAP_SIZE = 8192
+    ADDR = 0x40700000
+
+    if len(instructions) > 1024:
+        print(f"Erro: Seu experimento gerou {len(instructions)} passos. A memória suporta 1024.")
+        sys.exit(1)
+
+    fd = os.open("/dev/mem", os.O_RDWR | os.O_SYNC)
+    mem = mmap.mmap(fd, MAP_SIZE, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE, offset=ADDR)
+
+    # 1. Desativa a sequência
+    mem.seek(0x0)
+    mem.write(struct.pack("<L", 0))
+
+    # 2. Grava as instruções na BRAM
+    for i, (ticks, state) in enumerate(instructions):
+        word = (ticks << 8) | (state & 0xFF)
+        mem.seek(0x1000 + (i * 4))
+        mem.write(struct.pack("<L", word))
+
+    # 3. Grava tamanho da sequência
+    mem.seek(0x4)
+    mem.write(struct.pack("<L", len(instructions)))
+
+    # 4. GRAVA O TEMPO DE RAMPA DO E7 (OFFSET 0x8)
+    # Cálculo: (ramp_time_ms * 125.000 ticks/ms) / 8191 passos do DAC
+    ramp_ticks_per_step = int((ramp_time_ms * 125000.0) / 16383.0)
+    if ramp_ticks_per_step < 1 and ramp_time_ms > 0:
+        ramp_ticks_per_step = 1
+
+    mem.seek(0x8)
+    mem.write(struct.pack("<L", ramp_ticks_per_step))
+
+    # 5. Ativa a sequência
+    mem.seek(0x0)
+    mem.write(struct.pack("<L", 1))
+
+    mem.close()
+    os.close(fd)
+    print(f"Sucesso! {len(instructions)} instruções escritas na FPGA.")
+    print(f"Tempo de rampa E7 configurado: {ramp_time_ms} ms ({ramp_ticks_per_step} ticks/passo).")
+    print("O hardware agora está travado esperando o TRIGGER EXTERNO para iniciar.")
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        print("Uso: python3 gravador_memoria.py experimento.txt [ramp_time_e7_ms]")
+        sys.exit(1)
+
+    ramp_ms = float(sys.argv[2]) if len(sys.argv) > 2 else 0.0
+    instr = parse_sequence(sys.argv[1])
+    if instr:
+        write_to_fpga(instr, ramp_time_ms=ramp_ms)
+    else:
+        print("Erro: Nenhuma informação útil encontrada no arquivo txt.")

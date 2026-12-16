@@ -1,0 +1,37 @@
+            // ESTADO 1: Espera 100 ciclos do clock (DPO1 já está ligado)
+            // -----------------------------------------------------------------
+            S_ESPERA_100: begin
+                if (timer == 0) begin
+                    dpo2_o <= 1'b1;              // AÇÃO: Liga o DPO2 também
+                    timer  <= 10;                // TEMPO: Carrega 10 ciclos
+                    state  <= S_ESPERA_10;       // VAI PARA: Próximo estado
+                end else begin
+                    timer <= timer - 1;          // Vai descontando o relógio...
+                end
+            end
+            // -----------------------------------------------------------------
+            // ESTADO 2: Espera 10 ciclos (DPO1 e DPO2 estão ligados)
+            // -----------------------------------------------------------------
+            S_ESPERA_10: begin
+                if (timer == 0) begin
+                    dpol_o <= 1'b0;              // AÇÃO: Desliga o DPO1
+                    dpo2_o <= 1'b0;              // AÇÃO: Desliga o DPO2
+                    timer  <= 125000000;         // TEMPO: Carrega 1 segundo (125 milhões)
+                    state  <= S_ESPERA_1S;       // VAI PARA: Estado de descanso
+                end else begin
+                    timer <= timer - 1;          // Vai descontando o relógio...
+                end
+            end
+            // -----------------------------------------------------------------
+            // ESTADO 3: Espera 1 segundo com tudo desligado (Período morto)
+            // -----------------------------------------------------------------
+            S_ESPERA_1S: begin
+                if (timer == 0) begin
+                    state <= S_IDLE;             // AÇÃO: Volta pro estado 0 pra ler de novo!
+                end else begin
+                    timer <= timer - 1;          // Vai descontando 1 segundo...
+                end
+            end
+        endcase
+    end
+endmodule

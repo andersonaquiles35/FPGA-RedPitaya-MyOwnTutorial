@@ -1,0 +1,27 @@
+// 3. Conversa com o Python
+    always @(posedge sys_clk_i) begin
+        if (!sys_rstn_i) begin
+            threshold <= 14'sd4095;
+            sys_ack_o <= 1'b0;  sys_err_o <= 1'b0;
+        end else begin
+            sys_ack_o <= sys_wen_i | sys_ren_i;
+            sys_err_o <= 1'b0;
+
+            // Python ESCREVENDO o limite (Offset 0x1000 -> bit 12 é 1)
+            if (sys_wen_i && sys_addr_i[12]) begin
+                threshold <= sys_wdata_i[13:0];
+            end
+
+            // Python LENDO os dados
+            if (sys_ren_i) begin
+                if (!sys_addr_i[12]) begin
+                    // Lendo o potencial único atual (Offset 0x0000 -> Qualquer leitura aqui traz o mesmo dado)
+                    sys_rdata_o <= { {18{adc_atual[13]}}, adc_atual };
+                end else begin
+                    // Lendo o limite configurado
+                    sys_rdata_o <= { {18{threshold[13]}}, threshold };
+                end
+            end
+        end
+    end
+endmodule

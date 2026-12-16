@@ -1,0 +1,37 @@
+`timescale 1ns / 1ps
+
+module red_pitaya_trigger (
+    input  wire         clk_i,          // Clock do ADC (125 MHz)
+    input  wire [13:0] adc_in_i,       // Sinal físico IN1
+    output reg          dpol_o = 0,     // Pino de saída 1 (inicia desligado)
+    output reg          dpo2_o = 0      // Pino de saída 2 (inicia desligado)
+);
+
+    wire signed [13:0] threshold = 14'sd4096;
+    // =========================================================================
+    // 1. ESTADOS DA MÁQUINA
+    // =========================================================================
+    localparam S_IDLE       = 2'd0; // Estado 0: Monitorando a entrada IN1
+    localparam S_ESPERA_100 = 2'd1; // Estado 1: DPO1 ligado, esperando 100 ciclos
+    localparam S_ESPERA_10 = 2'd2; // Estado 2: DPO1 e DPO2 ligados, esperando 10 ciclos
+    localparam S_ESPERA_1S  = 2'd3; // Estado 3: Tudo desligado, esperando 1 segundo
+    reg [1:0] state = S_IDLE;
+    // Timer para contar os tempos (27 bits aguenta até 134 milhões)
+    reg [26:0] timer = 0;
+    // =========================================================================
+    // 2. LÓGICA PRINCIPAL (Executada a cada pulso do clock de 125MHz)
+    // =========================================================================
+    always @(posedge clk_i) begin
+        case (state)
+            // -----------------------------------------------------------------
+            // ESTADO 0: Fica lendo o ADC até o sinal passar de 0.5V
+            // -----------------------------------------------------------------
+            S_IDLE: begin
+                dpol_o <= 1'b0; // Garante que os pinos começam desligados
+                dpo2_o <= 1'b0;
+                if ($signed(adc_in_i) > threshold) begin
+                    dpol_o <= 1'b1;              // AÇÃO: Liga o DPO1
+                    timer  <= 100;               // TEMPO: Carrega 100 ciclos
+                    state  <= S_ESPERA_100;      // VAI PARA: Próximo estado
+                end
+            end

@@ -1,0 +1,169 @@
+`timescale 1ns / 1ps
+
+module red_pitaya_seq (
+    input  wire          clk_i,
+    input  wire          rstn_i,
+    
+    // Entrada de Trigger físico (DIO0_P)
+    input  wire          ext_trigger, 
+    
+    output reg  [7:0]    seq_out,  
+    output reg signed [13:0] e7_dac_out, // NOVA SAÍDA: Sinal Analógico do E7 (DAC 14-bit)
+    output wire          seq_en,   
+    
+    input  wire [19:0]   sys_addr,  
+    input  wire [31:0]   sys_wdata, 
+    input  wire          sys_wen,   
+    input  wire          sys_ren,   
+    output reg  [31:0]   sys_rdata, 
+    output wire          sys_err,   
+    output reg           sys_ack    
+);
+
+    reg [31:0] mem [0:1023]; 
+    reg [31:0] mem_rdata;    
+    reg [31:0] instr;        
+    
+    reg        reg_seq_en;   
+    reg [31:0] reg_seq_len;  
+    reg [31:0] reg_ramp_time; // NOVO: Registrador para passos de rampa do E7
+    
+    assign sys_err = 1'b0;      
+    assign seq_en  = reg_seq_en;
+
+    always @(posedge clk_i) begin
+        if (!rstn_i) begin 
+            reg_seq_en    <= 1'b0;
+            reg_seq_len   <= 32'd0;
+            reg_ramp_time <= 32'd0;
+            sys_ack       <= 1'b0;
+            sys_rdata     <= 32'd0;
+        end else begin
+            sys_ack <= sys_wen | sys_ren;
+            
+            if (sys_wen) begin
+                if (sys_addr[19:0] == 20'h00000) reg_seq_en    <= sys_wdata[0];
+                if (sys_addr[19:0] == 20'h00004) reg_seq_len   <= sys_wdata;
+                if (sys_addr[19:0] == 20'h00008) reg_ramp_time <= sys_wdata; // Escreve o tempo de rampa
+                if (sys_addr[19:12] == 8'h01) mem[sys_addr[11:2]] <= sys_wdata;
+            end
+            
+            if (sys_ren) begin
+                if (sys_addr[19:0] == 20'h00000)      sys_rdata <= {31'd0, reg_seq_en};
+                else if (sys_addr[19:0] == 20'h00004) sys_rdata <= reg_seq_len;
+                else if (sys_addr[19:0] == 20'h00008) sys_rdata <= reg_ramp_time;
+                else if (sys_addr[19:12] == 8'h01)    sys_rdata <= mem_rdata;
+                else                                  sys_rdata <= 32'd0;
+            end
+        end
+    end
+
+    always @(posedge clk_i) begin
+        mem_rdata <= mem[sys_addr[11:2]]; 
+        instr     <= mem[pc];             
+    end
+
+    reg [31:0] timer; 
+    reg [31:0] pc;    
+    reg [2:0]  state; 
+    
+    localparam S_IDLE       = 3'd0;
+    localparam S_WAIT_TRIG  = 3'd5;
+    localparam S_WAIT_MEM   = 3'd1;
+    localparam S_LOAD       = 3'd2;
+    localparam S_EXEC       = 3'd3;
+    localparam S_DONE       = 3'd4;
+
+    always @(posedge clk_i) begin
+        if (!rstn_i || !reg_seq_en) begin
+            state   <= S_IDLE;
+            pc      <= 32'd0;
+            seq_out <= 8'd0;
+            timer   <= 32'd0;
+        end else begin
+            case (state)
+                S_IDLE: begin
+                    if (reg_seq_en) begin
+                        state <= S_WAIT_TRIG;
+                    end
+                end
+                
+                S_WAIT_TRIG: begin
+                    if (ext_trigger == 1'b1) begin 
+                        pc    <= 32'd0;
+                        state <= S_WAIT_MEM;
+                    end
+                end
+                
+                S_WAIT_MEM: begin
+                    state <= S_LOAD;
+                end
+
+                S_LOAD: begin
+                    seq_out <= instr[7:0];   
+                    timer   <= instr[31:8];  
+                    state   <= S_EXEC;
+                end
+                
+                S_EXEC: begin
+                    if (timer <= 32'd1) begin 
+                        if (pc + 1 < reg_seq_len) begin
+                            pc    <= pc + 1;     
+                            state <= S_WAIT_MEM; 
+                        end else begin
+                            state <= S_DONE;     
+                        end
+                    end else begin
+                        timer <= timer - 1;      
+                    end
+                end
+                
+                S_DONE: begin
+                    seq_out <= 8'd0; 
+                end
+                
+                default: state <= S_IDLE;
+            endcase
+        end
+    end// =========================================================================
+// GERADOR DE RAMPA EM HARDWARE PARA O ELETRODO 7 (E7 -> SMA OUT 2)
+// =========================================================================
+reg signed [13:0] dac_reg;
+reg [31:0] step_timer;
+
+localparam signed [13:0] DAC_MAX = 14'd8191;  // Topo (2V)
+localparam signed [13:0] DAC_MIN = -14'd8192;  // Fundo (agora 0V)
+
+always @(posedge clk_i) begin
+    if (!rstn_i || !reg_seq_en) begin
+        dac_reg     <= DAC_MIN;
+        e7_dac_out  <= DAC_MIN;
+        step_timer  <= 32'd0;
+    end else begin
+        if (seq_out[6] == 1'b1) begin
+            // E7 em ON: vai direto pro teto (2V)
+            dac_reg    <= DAC_MAX;
+            step_timer <= 32'd0;
+        end else begin
+            // E7 em OFF: desce em rampa linear até o fundo (0V)
+            if (dac_reg > DAC_MIN) begin
+                if (reg_ramp_time == 32'd0) begin
+                    dac_reg <= DAC_MIN;
+                end else begin
+                    if (step_timer >= reg_ramp_time) begin
+                        step_timer <= 32'd0;
+                        dac_reg    <= dac_reg - 14'd1;
+                    end else begin
+                        step_timer <= step_timer + 32'd1;
+                    end
+                end
+            end else begin
+                dac_reg    <= DAC_MIN;
+                step_timer <= 32'd0;
+            end
+        end
+        e7_dac_out <= dac_reg;
+    end
+end
+
+endmodule

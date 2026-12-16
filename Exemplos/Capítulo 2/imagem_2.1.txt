@@ -1,0 +1,26 @@
+`timescale 1ns / 1ps
+
+module red_pitaya_trigger (
+    input  wire         clk_i,
+    input  wire [13:0] adc_in_i,  // Le a entrada fisica IN1
+    output reg  [13:0] dac_out_o  // Manda para a saida fisica OUT1
+);
+
+    // Registrador intermediario para guardar a decisao do circuito
+    reg signed [13:0] sinal_decidido;
+
+    always @(posedge clk_i) begin
+
+        // 1. Tomada de decisao ultra-rapida (1 clock de 8ns)
+        // Se adc_in_i for maior que zero, a tensao e positiva.
+        if ($signed(adc_in_i) > 0) begin
+            sinal_decidido <= 14'd8191;    // Forca a saida para o maximo positivo (+1V na placa)
+        end else begin
+            sinal_decidido <= -14'd8192;   // Forca a saida para o maximo negativo (-1V na placa)
+        end
+
+        // 2. Adequacao para o chip fisico do DAC (A inversao de bits obrigatoria)
+        dac_out_o <= {sinal_decidido[13], ~sinal_decidido[12:0]};
+    end
+
+endmodule

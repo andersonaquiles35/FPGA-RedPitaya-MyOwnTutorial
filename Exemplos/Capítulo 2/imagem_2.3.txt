@@ -1,0 +1,19 @@
+
+// 1. Cria o fio para o sinal passar
+wire [13:0] sinal_gatilho;
+
+// 2. Pluga a sua caixinha preta nos fios gerais da Red Pitaya
+red_pitaya_trigger i_meu_gatilho (
+    .clk_i      (dac_clk_1x),     // Liga no clock de saída da placa
+    .adc_in_i   (adc_dat[0]),     // Pega a entrada física IN1 bruta
+    .dac_out_o  (sinal_gatilho)   // Joga o resultado no fio que você criou acima
+);
+
+// 3. Atualização dos registradores de saída
+always @(posedge dac_clk_1x)
+begin
+    // INJETA A SUA LINHA AQUI (Canal A controlado pelo seu circuito):
+    dac_dat_a <= sinal_gatilho;
+    // O Canal B continua original de fábrica:
+    dac_dat_b <= digital_loop[1] ? {adc_dat[1][ADW-1], ~adc_dat[1][ADW-2 -: 13]} : {dac_b[14-1], ~dac_b[14-2:0]};
+end

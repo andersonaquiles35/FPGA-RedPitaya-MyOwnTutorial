@@ -1,0 +1,29 @@
+`timescale 1ns / 1ps
+
+module red_pitaya_trigger (
+    input  wire         clk_i,
+    input  wire [13:0] adc_in1_i,
+    input  wire [13:0] adc_in2_i,
+    output reg  [13:0] dac_out_o
+);
+
+    // A soma precisa de 15 bits para aguentar o transbordo
+    reg signed [14:0] soma_completa;
+    reg signed [13:0] sinal_saturado;
+
+    always @(posedge clk_i) begin
+        // Soma os dois sinais respeitando os negativos
+        soma_completa <= $signed(adc_in1_i) + $signed(adc_in2_i);
+        // Se estourar para cima (positivo) trava no máximo positivo (8191)
+        if (soma_completa > 15'sd8191) begin
+            sinal_saturado <= 14'd8191;
+        // Se estourar para baixo (negativo), trava no máximo negativo (-8192)
+        end else if (soma_completa < -15'sd8192) begin
+            sinal_saturado <= -14'd8192;
+        // Se estiver dentro do limite, mantem o valor normal de 14 bits
+        end else begin
+            sinal_saturado <= soma_completa[13:0];
+        end
+        dac_out_o <= {sinal_saturado[13], ~sinal_saturado[12:0]};
+    end
+endmodule

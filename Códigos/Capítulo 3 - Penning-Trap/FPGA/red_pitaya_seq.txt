@@ -1,0 +1,161 @@
+`timescale 1ns / 1ps
+
+// ===========================================================================
+// Módulo Sequenciador da Red Pitaya (Controle de Eletrodos da Penning-Trap)
+// ===========================================================================
+// Este módulo funciona como um "mini-processador" independente na FPGA.
+// Ele lê uma lista de instruções (gravada pelo Python na memória) e 
+// controla os pinos de saída (eletrodos) com precisão de nanossegundos.
+// ===========================================================================
+module red_pitaya_seq (
+    // Sinais essenciais de funcionamento (Clock de 125 MHz e Reset)
+    input  wire          clk_i,
+    input  wire          rstn_i,
+    
+    // Saídas físicas que controlarão os eletrodos da Penning-Trap
+    output reg  [7:0]    seq_out,  // 8 pinos de controle de tensão (ligar/desligar)
+    output wire          seq_en,   // Sinal que indica se o sequenciador está ativo
+    
+    // =======================================================================
+    // Barramento de Comunicação (Ponte entre o CPU/Python e a FPGA)
+    // =======================================================================
+    input  wire [19:0]   sys_addr,  // Endereço de memória acessado pelo Python
+    input  wire [31:0]   sys_wdata, // Dado enviado pelo Python para a FPGA
+    input  wire          sys_wen,   // Habilita a ESCRITA de dados
+    input  wire          sys_ren,   // Habilita a LEITURA de dados
+    output reg  [31:0]   sys_rdata, // Dado que a FPGA devolve para o Python ler
+    output wire          sys_err,   // Sinal de erro na comunicação (não utilizado)
+    output reg           sys_ack    // Aviso da FPGA: "Recebi a transação!"
+);
+
+    // =======================================================================
+    // 1. Memória Interna e Registradores
+    // =======================================================================
+    // A BRAM (Block RAM) é a memória ultrarrápida dentro da FPGA.
+    // Criamos uma tabela de 1024 "linhas", onde cada linha tem 32 bits.
+    reg [31:0] mem [0:1023]; 
+    reg [31:0] mem_rdata;    // Guarda o dado lido da memória para enviar ao Python
+    reg [31:0] instr;        // Guarda a "instrução atual" que está sendo executada
+    
+    // Registradores de controle
+    reg        reg_seq_en;   // Se 1, liga o sequenciador. Se 0, desliga e reseta.
+    reg [31:0] reg_seq_len;  // Guarda o número total de passos da sequência atual
+    
+    assign sys_err = 1'b0;      // Sem erros no barramento
+    assign seq_en  = reg_seq_en;// Conecta o registrador interno ao pino de saída
+
+    // =======================================================================
+    // 2. Lógica de Leitura e Escrita via Python (Memory Mapping)
+    // =======================================================================
+    always @(posedge clk_i) begin
+        if (!rstn_i) begin // Se o sistema reiniciar, zera as configurações
+            reg_seq_en  <= 1'b0;
+            reg_seq_len <= 32'd0;
+            sys_ack     <= 1'b0;
+            sys_rdata   <= 32'd0;
+        end else begin
+            // A FPGA sempre confirma (sys_ack = 1) quando o Python tenta ler ou escrever
+            sys_ack <= sys_wen | sys_ren;
+            
+            // --- ESCRITA (Python enviando ordens para a FPGA) ---
+            if (sys_wen) begin
+                // Endereço 0x00000 -> Liga/Desliga o sequenciador
+                if (sys_addr[19:0] == 20'h00000) reg_seq_en  <= sys_wdata[0];
+                
+                // Endereço 0x00004 -> Define quantos passos a sequência tem
+                if (sys_addr[19:0] == 20'h00004) reg_seq_len <= sys_wdata;
+                
+                // Endereços 0x01000 a 0x01FFC -> Preenche a tabela de instruções na Memória
+                if (sys_addr[19:12] == 8'h01) mem[sys_addr[11:2]] <= sys_wdata;
+            end
+            
+            // --- LEITURA (Python lendo o que está na FPGA) ---
+            if (sys_ren) begin
+                if (sys_addr[19:0] == 20'h00000)      sys_rdata <= {31'd0, reg_seq_en};
+                else if (sys_addr[19:0] == 20'h00004) sys_rdata <= reg_seq_len;
+                else if (sys_addr[19:12] == 8'h01)    sys_rdata <= mem_rdata;
+                else                                  sys_rdata <= 32'd0;
+            end
+        end
+    end
+
+    // A leitura de uma BRAM em FPGAs exige que a busca do dado seja sincronizada
+    // com o clock (gasta 1 pulso de clock para o dado aparecer na saída).
+    always @(posedge clk_i) begin
+        mem_rdata <= mem[sys_addr[11:2]]; // Busca para o Python
+        instr     <= mem[pc];             // Busca para a máquina de estados
+    end
+
+    // =======================================================================
+    // 3. Máquina de Estados (O "Cérebro" do Sequenciador)
+    // =======================================================================
+    // Como a instrução de 32 bits funciona?
+    // - Os 8 bits mais baixos [7:0] dizem QUAIS ELETRODOS ligar.
+    // - Os 24 bits mais altos [31:8] dizem POR QUANTO TEMPO (em ciclos de clock).
+    
+    reg [31:0] timer; // Cronômetro regressivo para o passo atual
+    reg [31:0] pc;    // "Program Counter": indica qual linha da tabela estamos lendo
+    reg [2:0]  state; // Guarda o estado atual da máquina
+    
+    // Nomes fáceis de ler para os estados do nosso sistema
+    localparam S_IDLE     = 3'd0; // Repouso
+    localparam S_WAIT_MEM = 3'd1; // Esperando a memória
+    localparam S_LOAD     = 3'd2; // Carregando a instrução
+    localparam S_EXEC     = 3'd3; // Contando o tempo
+    localparam S_DONE     = 3'd4; // Sequência finalizada
+
+    always @(posedge clk_i) begin
+        // Se o botão de "Enable" via Python for desligado, aborta tudo.
+        if (!rstn_i || !reg_seq_en) begin
+            state   <= S_IDLE;
+            pc      <= 32'd0;
+            seq_out <= 8'd0;
+            timer   <= 32'd0;
+        end else begin
+            case (state)
+                // ESTADO 0: Fica aqui esperando o Python mandar iniciar
+                S_IDLE: begin
+                    if (reg_seq_en) begin
+                        pc    <= 32'd0;       // Começa da instrução zero
+                        state <= S_WAIT_MEM;
+                    end
+                end
+                
+                // ESTADO 1: Dá 1 ciclo de clock para a BRAM buscar a linha atual
+                S_WAIT_MEM: begin
+                    state <= S_LOAD;
+                end
+
+                // ESTADO 2: Extrai a informação e atualiza as saídas físicas
+                S_LOAD: begin
+                    seq_out <= instr[7:0];   // Liga os eletrodos configurados
+                    timer   <= instr[31:8];  // Carrega o cronômetro desta etapa
+                    state   <= S_EXEC;
+                end
+                
+                // ESTADO 3: Segura a saída pelo tempo estipulado
+                S_EXEC: begin
+                    // Se o tempo estiver acabando...
+                    if (timer <= 32'd1) begin 
+                        // Verifica se ainda temos passos na sequência
+                        if (pc + 1 < reg_seq_len) begin
+                            pc    <= pc + 1;     // Pula para a próxima linha
+                            state <= S_WAIT_MEM; // Recomeça o ciclo
+                        end else begin
+                            state <= S_DONE;     // Acabaram os passos
+                        end
+                    end else begin
+                        timer <= timer - 1;      // Vai subtraindo 1 a cada 8 nanossegundos
+                    end
+                end
+                
+                // ESTADO 4: Fim. Por segurança, garante que nenhum eletrodo fique ligado.
+                S_DONE: begin
+                    seq_out <= 8'd0; 
+                end
+                
+                default: state <= S_IDLE;
+            endcase
+        end
+    end
+endmodule

@@ -1,0 +1,27 @@
+import os, mmap, struct
+
+# Abre acesso à memória (slot sys[7] = 0x40700000)
+f = os.open("/dev/mem", os.O_RDWR | os.O_SYNC)
+
+# Mapeia 8192 bytes com permissão de ESCRITA (PROT_WRITE)
+mem = mmap.mmap(f, 8192, mmap.MAP_SHARED, mmap.PROT_WRITE, offset=0x40700000)
+
+# ===============================================
+#  NOVO LIMITE (Entre -1.0 e 1.0)
+novo_limite_volts = 0.45  # Ex: 0.45 Volts
+# ===============================================
+
+# Converte de Volts para a escala bruta de 14-bits do FPGA (-8192 a 8191)
+valor_bruto = int(novo_limite_volts * 8192.0)
+
+# Empacota o número em uma caixa de 4 bytes (inteiro de 32 bits com sinal 'i')
+caixa_de_bytes = struct.pack('i', valor_bruto)
+
+# Grava os 4 bytes no Offset 4096 (0x1000 -> onde o bit 12 é ativado)
+mem[4096:4100] = caixa_de_bytes
+
+print(f"Sucesso! Novo Threshold gravado: {novo_limite_volts} V (Sinal bruto: {valor_bruto})")
+
+# Fecha as conexões
+mem.close()
+os.close(f)

@@ -1,0 +1,27 @@
+//////////////////////////////////////////////////////////////////////////////////
+// GPIO
+//////////////////////////////////////////////////////////////////////////////////
+
+assign trig_output_sel = daisy_mode[2] ? trig_asg_out : scope_trigo;
+
+assign exp_n_alt  = {{DWE-8{1'b0}}, can_on,  can_on,  5'h0, daisy_mode[1] };
+
+assign exp_n_altr = {{DWE-8{1'b0}}, CAN0_tx, CAN1_tx, 5'h0, trig_output_sel};
+
+assign exp_n_altd = {{DWE-8{1'b0}},  1'b1,   1'b1,  5'h0, 1'b1};
+
+always_comb begin
+    // Zera tudo por padrão para segurança (o '0 preenche tudo automático)
+    exp_p_alt = '0;
+    exp_p_altr = '0;
+    exp_p_altd = '0;
+    // Ativa o modo customizado nos 4 primeiros pinos
+    exp_p_alt[1] = 1'b1;
+    exp_p_alt[2] = 1'b1;
+    // Define que esses 2 pinos serão SAÍDAS (1 = Saída)
+    exp_p_altd[1] = 1'b1;
+    exp_p_altd[2] = 1'b1;
+    // Conecta os seus fios diretamente nos pinos físicos correspondentes
+    exp_p_altr[1] = sinal_dpo1;
+    exp_p_altr[2] = sinal_dpo2;
+end
