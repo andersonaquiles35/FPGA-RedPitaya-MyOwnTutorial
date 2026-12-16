@@ -9,7 +9,6 @@ This repository provides a comprehensive guide to FPGA programming on the **Red 
 ## Repository Structure
 
 * **`Tutorial_RedPitaya.pdf`** — The main guide, covering everything from installing the required toolchains to designing and deploying FPGA firmware on the Red Pitaya.
-* **`Tutorial_Lattex.zip`** — Complete LaTeX source code and figures for the tutorial, allowing others to build or expand upon it. It also includes `slide.tex`, the presentation given at the LASER Laboratory on this work.
 * **`Exemplos/`** — All example codes referenced and illustrated throughout the tutorial.
 * **`Códigos/`** — Full laboratory control codes discussed in Chapter 3, including **Penning-trap electrode control** and a **Lock-In Amplifier**. Because these implementations are larger and include Python interfaces, they are discussed conceptually in the PDF rather than printed in full.
 
