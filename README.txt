@@ -1,25 +1,28 @@
-Este google drive disponibiliza tanto o tutorial para Red Pitaya quanto os códigos utilizados nesse tutorial. Este diretório está organizado da seguinte forma:
+# Red Pitaya FPGA Tutorial & Experimental Control Codes
 
+This repository provides a comprehensive guide to FPGA programming on the **Red Pitaya** platform, along with the Verilog and Python codes developed for experimental physics applications at the **LASER Laboratory (UFRJ)**.
 
-Tutorial_RedPitaya.pdf: Arquivo principal onde está estruturado todo um guia desde instalação de ferramentas necessárias até criação de códigos em FPGA para a Red Pitaya
+> **Language Note:** The tutorial, presentation slides, and code comments are currently in **Portuguese** for convenience and daily use within our research laboratory. An English translation of the full material is planned for the near future.
 
-Tutorial_Lattex.zip: Código lattex em .zip. É possível criar novas versões do tutorial importando o código lattex e imagens desse arquivo .zip. Ele também contém um arquivo chamado "slide.tex" que representa minha apresentação no LASER sobre esse trabalho.
+---
 
-Exemplos: Contém todos os códigos criados como exemplo no tutorial. Essa pasta incorpora portanto, todos os códigos mostrados como imagem no tutorial.
+## Repository Structure
 
-Códigos: Aqui está armazenado os códigos úteis para o laboratório criados no capítulo 3: Controle de eletrodos da Penning-Trap e Lock-In Amplifier. Como são códigos maiores, e como envolve python são em maior quantidade, eles não são mostrados no tutorial, mas sim discutidos.
+* **`Tutorial_RedPitaya.pdf`** — The main guide, covering everything from installing the required toolchains to designing and deploying FPGA firmware on the Red Pitaya.
+* **`Tutorial_Lattex.zip`** — Complete LaTeX source code and figures for the tutorial, allowing others to build or expand upon it. It also includes `slide.tex`, the presentation given at the LASER Laboratory on this work.
+* **`Exemplos/`** — All example codes referenced and illustrated throughout the tutorial.
+* **`Códigos/`** — Full laboratory control codes discussed in Chapter 3, including **Penning-trap electrode control** and a **Lock-In Amplifier**. Because these implementations are larger and include Python interfaces, they are discussed conceptually in the PDF rather than printed in full.
 
+---
 
+## AI Usage Statement
 
+AI tools were used as a learning and reference aid to accelerate the process of learning FPGA programming from scratch, as well as to assist with code prototyping and creating the initial LaTeX template. All tutorial writing, structure, and experimental integration were authored independently.
 
-Criador inicial: Anderson Aquiles - IMPA Tech
-Data: 15/07/2026
-Declaração de uso de I.A: Foi utilizado I.A para fazer buscas na internet por referências, além de me ensinar a programar em FPGA do zero. Graças ao uso de I.A fui capaz de aprender rápido a criar códigos, o que me possibilitou criar esse tutorial em lattex de forma autônoma. Além de utilizar I.A para aprendizagem, também utilizei para ajudar a criar os códigos presentes no tutorial, agilizando sua criação. Com exceção da criação dos códigos e da criação de um template inicial do código lattex do tutorial, toda a criação do tutorial foi feita exclusivamente por min.
+---
 
+## Author & History
 
-
-Último modificador: -x-
-Data da última modificação: -x-
-
-
-
+* **Author:** Anderson Aquiles (IMPA Tech / LASER Lab - UFRJ)
+* **Created:** July 15, 2026
+* **Last Updated:** December 2, 2026
